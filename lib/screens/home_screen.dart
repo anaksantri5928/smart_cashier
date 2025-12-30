@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import 'ai_insights_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -20,6 +21,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   // Cart functionality
   final Map<int, int> _cartItems = {}; // product_id -> quantity
   bool _isProcessingTransaction = false;
+  bool _isProcessingPayment = false;
+  Map<String, dynamic>? _currentTransaction;
 
   @override
   void initState() {
@@ -158,10 +161,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         // Clear cart
         setState(() {
           _cartItems.clear();
+          _currentTransaction = transactionData;
         });
 
-        // Show success dialog
-        _showTransactionSuccessDialog(transactionData);
+        // Show payment dialog
+        _showPaymentDialog(transactionData);
 
         // Refresh products to get updated stock
         await _loadProducts();
@@ -196,7 +200,207 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
   }
 
-  void _showTransactionSuccessDialog(Map<String, dynamic> transactionData) {
+  Future<void> _processPayment(int transactionId, int paid) async {
+    setState(() {
+      _isProcessingPayment = true;
+    });
+
+    try {
+      final result = await ApiService.payTransaction(
+        transactionId: transactionId,
+        paid: paid,
+      );
+
+      if (result['success']) {
+        final paymentData = result['data'];
+
+        // Clear current transaction
+        setState(() {
+          _currentTransaction = null;
+        });
+
+        // Show payment success dialog
+        _showPaymentSuccessDialog(paymentData);
+      } else {
+        final error = result['error'] ?? 'Gagal memproses pembayaran';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Terjadi kesalahan: $e'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      );
+    } finally {
+      setState(() {
+        _isProcessingPayment = false;
+      });
+    }
+  }
+
+  void _showPaymentDialog(Map<String, dynamic> transactionData) {
+    final _paidController = TextEditingController();
+    final _formKey = GlobalKey<FormState>();
+    final total = _parseToInt(transactionData['total']);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Colors.orange[400]!, Colors.orange[600]!],
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.payment, color: Colors.white, size: 20),
+            ),
+            const SizedBox(width: 12),
+            const Text(
+              'Pembayaran',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ID Transaksi: ${transactionData['transaction_id']}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.grey[600],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Total: Rp ${total.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]}.')}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.orange,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: _paidController,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Jumlah Dibayar',
+                    hintText: '0',
+                    prefixIcon: Icon(
+                      Icons.attach_money,
+                      color: Colors.orange[600],
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return 'Jumlah pembayaran harus diisi';
+                    }
+                    final paid = int.tryParse(value);
+                    if (paid == null) {
+                      return 'Jumlah pembayaran harus berupa angka';
+                    }
+                    if (paid < total) {
+                      return 'Jumlah pembayaran kurang dari total';
+                    }
+                    return null;
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _isProcessingPayment
+                ? null
+                : () {
+                    setState(() {
+                      _currentTransaction = null;
+                    });
+                    Navigator.of(context).pop();
+                  },
+            child: Text('Batal', style: TextStyle(color: Colors.grey[600])),
+          ),
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [Colors.orange[400]!, Colors.orange[600]!],
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: TextButton(
+              onPressed: _isProcessingPayment
+                  ? null
+                  : () async {
+                      if (!_formKey.currentState!.validate()) {
+                        return;
+                      }
+
+                      final paid = int.parse(_paidController.text);
+                      Navigator.of(context).pop();
+                      await _processPayment(
+                        transactionData['transaction_id'],
+                        paid,
+                      );
+                    },
+              style: TextButton.styleFrom(
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 12,
+                ),
+              ),
+              child: _isProcessingPayment
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Text(
+                      'Bayar',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPaymentSuccessDialog(Map<String, dynamic> paymentData) {
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -221,7 +425,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ),
             const SizedBox(width: 12),
             const Text(
-              'Transaksi Berhasil',
+              'Pembayaran Berhasil',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
             ),
           ],
@@ -233,49 +437,20 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'ID Transaksi: ${transactionData['transaction_id']}',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: Colors.grey[600],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Total: Rp ${transactionData['total'].toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]}.')}',
+                paymentData['message'],
                 style: const TextStyle(
-                  fontSize: 18,
+                  fontSize: 16,
                   fontWeight: FontWeight.bold,
                   color: Colors.green,
                 ),
               ),
               const SizedBox(height: 16),
-              const Text(
-                'Items:',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              ...transactionData['items'].map<Widget>(
-                (item) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${item['product']} x${item['qty']}',
-                          style: const TextStyle(fontSize: 14),
-                        ),
-                      ),
-                      Text(
-                        'Rp ${item['subtotal'].toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]}.')}',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              _buildPaymentDetail('Total', paymentData['total']),
+              _buildPaymentDetail('Dibayar', paymentData['paid']),
+              _buildPaymentDetail(
+                'Kembalian',
+                paymentData['change'],
+                isHighlight: true,
               ),
             ],
           ),
@@ -298,9 +473,41 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               ),
               child: const Text(
-                'OK',
+                'Selesai',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentDetail(
+    String label,
+    dynamic amount, {
+    bool isHighlight = false,
+  }) {
+    final intAmount = _parseToInt(amount);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            '$label:',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: isHighlight ? FontWeight.bold : FontWeight.normal,
+              color: isHighlight ? Colors.green[600] : Colors.grey[700],
+            ),
+          ),
+          Text(
+            'Rp ${intAmount.toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]}.')}',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: isHighlight ? FontWeight.bold : FontWeight.w600,
+              color: isHighlight ? Colors.green[600] : Colors.grey[800],
             ),
           ),
         ],
@@ -567,6 +774,28 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       floatingActionButton: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // AI Insight Button
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            child: FloatingActionButton.extended(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const AIInsightsScreen(),
+                  ),
+                );
+              },
+              backgroundColor: Colors.purple[600],
+              icon: const Icon(Icons.analytics, color: Colors.white),
+              label: const Text(
+                'AI Insight',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
           // Cart Button
           if (_cartItems.isNotEmpty)
             Container(
@@ -872,6 +1101,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final stock = _parseToInt(product['stock']);
     final productId = _parseToInt(product['id']);
     final cartQuantity = _cartItems[productId] ?? 0;
+    final hasStock = stock > 0;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
@@ -905,7 +1135,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   'Stok: $stock',
                   style: TextStyle(
                     fontSize: 12,
-                    color: stock > 0 ? Colors.green[600] : Colors.red[600],
+                    color: hasStock ? Colors.green[600] : Colors.red[600],
                     fontWeight: FontWeight.w500,
                   ),
                 ),
@@ -925,7 +1155,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
               const SizedBox(height: 8),
               // Quantity controls
-              if (stock > 0)
+              if (hasStock)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

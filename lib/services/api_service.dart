@@ -11,6 +11,8 @@ class ApiService {
   static const String productsEndpoint = '/products/';
   static const String createProductEndpoint = '/products/create/';
   static const String transactionsEndpoint = '/transactions/';
+  static const String payTransactionEndpoint = '/transactions/{id}/pay/';
+  static const String topProductsEndpoint = '/ai/top-products/';
 
   // Login method
   static Future<Map<String, dynamic>> login(
@@ -220,6 +222,93 @@ class ApiService {
       }
     } catch (e) {
       print('🚨 Network error while creating transaction: $e');
+      return {'success': false, 'error': 'Network error: $e'};
+    }
+  }
+
+  // Pay transaction
+  static Future<Map<String, dynamic>> payTransaction({
+    required int transactionId,
+    required int paid,
+  }) async {
+    print('💰 Paying transaction $transactionId with amount $paid');
+
+    try {
+      final token = await getToken();
+      if (token == null) {
+        print('❌ No token found, user not authenticated');
+        return {'success': false, 'error': 'User not authenticated'};
+      }
+
+      final url = baseUrl + '/transactions/$transactionId/pay/';
+      print('🌐 Making request to: $url');
+
+      final response = await http.post(
+        Uri.parse(url),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({'paid': paid}),
+      );
+
+      print('📡 Response status: ${response.statusCode}');
+      print('📡 Response body: ${response.body}');
+
+      if (response.statusCode == 200) {
+        final responseData = jsonDecode(response.body);
+        print('✅ Payment processed successfully!');
+        return {'success': true, 'data': responseData};
+      } else {
+        final errorData = jsonDecode(response.body);
+        String errorMessage = 'Failed to process payment';
+        if (errorData.containsKey('error')) {
+          errorMessage = errorData['error'];
+        }
+        print('❌ Failed to process payment: $errorMessage');
+        return {'success': false, 'error': errorMessage};
+      }
+    } catch (e) {
+      print('🚨 Network error while processing payment: $e');
+      return {'success': false, 'error': 'Network error: $e'};
+    }
+  }
+
+  // Get top selling products
+  static Future<Map<String, dynamic>> getTopProducts({int days = 30}) async {
+    print('📈 Fetching top products for the last $days days');
+
+    try {
+      final token = await getToken();
+      if (token == null) {
+        print('❌ No token found, user not authenticated');
+        return {'success': false, 'error': 'User not authenticated'};
+      }
+
+      final url = '$baseUrl$topProductsEndpoint?days=$days';
+      print('🌐 Making request to: $url');
+
+      final response = await http.get(
+        Uri.parse(url),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+      );
+
+      print('📡 Response status: ${response.statusCode}');
+      print('📡 Response body: ${response.body}');
+
+      if (response.statusCode == 200) {
+        final responseData = jsonDecode(response.body);
+        print('✅ Top products fetched successfully!');
+        return {'success': true, 'data': responseData};
+      } else {
+        print('❌ Failed to fetch top products: ${response.statusCode}');
+        return {'success': false, 'error': 'Failed to fetch top products'};
+      }
+    } catch (e) {
+      print('🚨 Network error while fetching top products: $e');
       return {'success': false, 'error': 'Network error: $e'};
     }
   }
